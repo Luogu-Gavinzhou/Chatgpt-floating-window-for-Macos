@@ -85,7 +85,7 @@ final class FloatingState: ObservableObject {
 
 // MARK: - ChatGPT Web View
 
-final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate {
+final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegate {
     static let shared = WebViewStore()
 
     let webView: WKWebView
@@ -103,8 +103,8 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate {
         super.init()
 
         webView.navigationDelegate = self
+        webView.uiDelegate = self
         webView.allowsBackForwardNavigationGestures = true
-        webView.setValue(false, forKey: "drawsBackground")
     }
 
     func loadIfNeeded() {
@@ -154,6 +154,25 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate {
     }
 
     // 外部普通链接交给系统浏览器；ChatGPT、OpenAI 和常见 OAuth 页面留在 WebView。
+    func webView(
+        _ webView: WKWebView,
+        createWebViewWith configuration: WKWebViewConfiguration,
+        for navigationAction: WKNavigationAction,
+        windowFeatures: WKWindowFeatures
+    ) -> WKWebView? {
+        guard let url = navigationAction.request.url,
+              let host = url.host
+        else { return nil }
+
+        if isTrustedWebHost(host) {
+            // OAuth 等站内弹出页面复用当前 WebView，避免创建失控的新窗口。
+            webView.load(navigationAction.request)
+        } else {
+            NSWorkspace.shared.open(url)
+        }
+        return nil
+    }
+
     func webView(
         _ webView: WKWebView,
         decidePolicyFor navigationAction: WKNavigationAction,
