@@ -1,4 +1,3 @@
-
 import AppKit
 import SwiftUI
 import WebKit
@@ -8,7 +7,7 @@ import WebKit
 @main
 struct ChatFloatApp: App {
     @NSApplicationDelegateAdaptor(ChatFloatAppDelegate.self)
-    var appDelegate
+    private var appDelegate
 
     var body: some Scene {
         Settings {
@@ -45,8 +44,8 @@ final class FloatingState: ObservableObject {
 
     var expandedWidth: CGFloat {
         get {
-            let v = defaults.double(forKey: "expandedWidth")
-            return v > 0 ? CGFloat(v) : 760
+            let value = defaults.double(forKey: "expandedWidth")
+            return value > 0 ? CGFloat(value) : 760
         }
         set {
             defaults.set(Double(newValue), forKey: "expandedWidth")
@@ -55,8 +54,8 @@ final class FloatingState: ObservableObject {
 
     var expandedHeight: CGFloat {
         get {
-            let v = defaults.double(forKey: "expandedHeight")
-            return v > 0 ? CGFloat(v) : 620
+            let value = defaults.double(forKey: "expandedHeight")
+            return value > 0 ? CGFloat(value) : 620
         }
         set {
             defaults.set(Double(newValue), forKey: "expandedHeight")
@@ -86,30 +85,150 @@ final class FloatingState: ObservableObject {
 
 // MARK: - ChatGPT Web View
 
-final class WebViewStore {
+final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate {
     static let shared = WebViewStore()
 
     let webView: WKWebView
-    private var loaded = false
 
-    private init() {
+    @Published private(set) var isLoading = false
+    @Published private(set) var loadError: String?
+
+    private var hasLoadedSuccessfully = false
+
+    private override init() {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .default()
 
-        webView = WKWebView(
-            frame: .zero,
-            configuration: configuration
-        )
+        webView = WKWebView(frame: .zero, configuration: configuration)
+        super.init()
+
+        webView.navigationDelegate = self
         webView.allowsBackForwardNavigationGestures = true
+        webView.setValue(false, forKey: "drawsBackground")
     }
 
     func loadIfNeeded() {
-        guard !loaded else { return }
-        loaded = true
+        guard !hasLoadedSuccessfully, !isLoading else { return }
+        loadChatGPT()
+    }
 
-        if let url = URL(string: "https://chatgpt.com") {
-            webView.load(URLRequest(url: url))
+    func retryLoading() {
+        loadError = nil
+        hasLoadedSuccessfully = false
+        loadChatGPT()
+    }
+
+    private func loadChatGPT() {
+        guard let url = URL(string: "https://chatgpt.com/") else {
+            loadError = "无法创建 ChatGPT 网页地址。"
+            return
         }
+
+        isLoading = true
+        loadError = nil
+        webView.load(URLRequest(url: url))
+    }
+
+    private func isTrustedWebHost(_ host: String) -> Bool {
+        let normalizedHost = host.lowercased()
+
+        let trustedSuffixes = [
+            "chatgpt.com",
+            "openai.com"
+        ]
+
+        if trustedSuffixes.contains(where: {
+            normalizedHost == $0 || normalizedHost.hasSuffix("." + $0)
+        }) {
+            return true
+        }
+
+        // OAuth 登录可能会跳转到这些身份提供商。
+        let trustedAuthenticationHosts = [
+            "accounts.google.com",
+            "appleid.apple.com",
+            "login.microsoftonline.com"
+        ]
+
+        return trustedAuthenticationHosts.contains(normalizedHost)
+    }
+
+    // 外部普通链接交给系统浏览器；ChatGPT、OpenAI 和常见 OAuth 页面留在 WebView。
+    func webView(
+        _ webView: WKWebView,
+        decidePolicyFor navigationAction: WKNavigationAction,
+        decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
+    ) {
+        guard let url = navigationAction.request.url,
+              let scheme = url.scheme?.lowercased()
+        else {
+            decisionHandler(.cancel)
+            return
+        }
+
+        // 允许非网页资源及站内子框架继续由 WebKit 处理。
+        guard scheme == "http" || scheme == "https" else {
+            if scheme == "about" || scheme == "blob" || scheme == "data" {
+                decisionHandler(.allow)
+            } else {
+                decisionHandler(.cancel)
+            }
+            return
+        }
+
+        let isMainFrame = navigationAction.targetFrame?.isMainFrame ?? true
+        guard isMainFrame else {
+            decisionHandler(.allow)
+            return
+        }
+
+        guard let host = url.host else {
+            decisionHandler(.cancel)
+            return
+        }
+
+        if isTrustedWebHost(host) {
+            decisionHandler(.allow)
+        } else {
+            decisionHandler(.cancel)
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        isLoading = true
+        loadError = nil
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        isLoading = false
+        hasLoadedSuccessfully = true
+        loadError = nil
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        didFailProvisionalNavigation navigation: WKNavigation!,
+        withError error: Error
+    ) {
+        handleNavigationError(error)
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        didFail navigation: WKNavigation!,
+        withError error: Error
+    ) {
+        handleNavigationError(error)
+    }
+
+    private func handleNavigationError(_ error: Error) {
+        let nsError = error as NSError
+        guard nsError.code != NSURLErrorCancelled else { return }
+
+        isLoading = false
+        hasLoadedSuccessfully = false
+        loadError = error.localizedDescription
     }
 }
 
@@ -121,6 +240,49 @@ struct PersistentWebView: NSViewRepresentable {
     }
 
     func updateNSView(_ nsView: WKWebView, context: Context) {}
+}
+
+struct WebContentView: View {
+    @ObservedObject private var store = WebViewStore.shared
+
+    var body: some View {
+        ZStack {
+            PersistentWebView()
+
+            if store.isLoading && store.loadError == nil {
+                ProgressView("正在加载 ChatGPT…")
+                    .padding(12)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
+            }
+
+            if let error = store.loadError {
+                VStack(spacing: 12) {
+                    Image(systemName: "wifi.exclamationmark")
+                        .font(.system(size: 28))
+                        .foregroundStyle(.secondary)
+
+                    Text("网页加载失败")
+                        .font(.headline)
+
+                    Text(error)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: 360)
+
+                    Button("重新加载") {
+                        store.retryLoading()
+                    }
+                    .keyboardShortcut(.defaultAction)
+                }
+                .padding(24)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(.regularMaterial)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
 }
 
 // MARK: - Borderless Panel
@@ -137,30 +299,27 @@ final class ChatFloatPanel: NSPanel {
 
 // MARK: - Window Controller
 
-final class ChatFloatWindowController:
-    NSWindowController,
-    NSWindowDelegate
-{
+final class ChatFloatWindowController: NSWindowController, NSWindowDelegate {
     private let state = FloatingState.shared
 
     private let ballSize: CGFloat = 32
-
     private let minimumWidth: CGFloat = 340
     private let minimumHeight: CGFloat = 280
-
     private let maximumWidth: CGFloat = 1100
     private let maximumHeight: CGFloat = 900
 
     private var savedBallOrigin: NSPoint?
-    private var isChangingSize = false
+    private var isChangingFrame = false
 
     init() {
-        let screen = NSScreen.main ?? NSScreen.screens[0]
-        let visible = screen.visibleFrame
+        // 在极少数屏幕信息尚不可用的情况下，也保证初始化不会访问空数组。
+        let initialVisibleFrame = (
+            NSScreen.main ?? NSScreen.screens.first
+        )?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1024, height: 768)
 
         let initialOrigin = NSPoint(
-            x: visible.minX + 40,
-            y: visible.midY
+            x: initialVisibleFrame.minX + 40,
+            y: initialVisibleFrame.midY
         )
 
         let panel = ChatFloatPanel(
@@ -181,13 +340,14 @@ final class ChatFloatWindowController:
             rootView: FloatingRootView(controller: self)
         )
 
-        panel.setContentSize(
-            NSSize(width: ballSize, height: ballSize)
-        )
+        panel.setContentSize(NSSize(width: ballSize, height: ballSize))
 
         let restored = NSPoint(x: state.ballX, y: state.ballY)
-        let origin = clampBallOrigin(restored, on: screen)
-
+        let origin = NSScreen.screens
+            .first(where: { $0.frame.contains(restored) })
+            .map { clampBallOrigin(restored, on: $0) }
+            ?? clampBallOrigin(restored, on: NSScreen.main)
+        
         panel.setFrameOrigin(origin)
         savedBallOrigin = origin
         panel.orderFrontRegardless()
@@ -199,7 +359,6 @@ final class ChatFloatWindowController:
 
     private func configurePanel(_ panel: ChatFloatPanel) {
         panel.delegate = self
-
         panel.level = .floating
         panel.isFloatingPanel = true
         panel.isReleasedWhenClosed = false
@@ -214,8 +373,6 @@ final class ChatFloatWindowController:
         panel.backgroundColor = .clear
         panel.hasShadow = true
         panel.isMovableByWindowBackground = false
-
-        // 无标题栏，不显示红黄绿按钮
         panel.title = ""
         panel.titleVisibility = .hidden
         panel.titlebarAppearsTransparent = true
@@ -224,22 +381,43 @@ final class ChatFloatWindowController:
         panel.maxSize = NSSize(width: ballSize, height: ballSize)
     }
 
-    // 将悬浮球限制在屏幕可见范围，但不吸附边缘
-    private func clampBallOrigin(
-        _ origin: NSPoint,
-        on screen: NSScreen
-    ) -> NSPoint {
-        let visible = screen.visibleFrame
+    private func fallbackVisibleFrame() -> NSRect {
+        (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame
+            ?? NSRect(x: 0, y: 0, width: 1024, height: 768)
+    }
+
+    private func screen(for panel: NSWindow) -> NSScreen? {
+        panel.screen ?? NSScreen.main ?? NSScreen.screens.first
+    }
+
+    private func clampBallOrigin(_ origin: NSPoint, on screen: NSScreen?) -> NSPoint {
+        let visible = screen?.visibleFrame ?? fallbackVisibleFrame()
 
         return NSPoint(
-            x: min(
-                max(origin.x, visible.minX),
-                max(visible.minX, visible.maxX - ballSize)
-            ),
-            y: min(
-                max(origin.y, visible.minY),
-                max(visible.minY, visible.maxY - ballSize)
-            )
+            x: min(max(origin.x, visible.minX), max(visible.minX, visible.maxX - ballSize)),
+            y: min(max(origin.y, visible.minY), max(visible.minY, visible.maxY - ballSize))
+        )
+    }
+
+    private func expandedSize(for visible: NSRect) -> NSSize {
+        let widthLimit = max(1, min(maximumWidth, visible.width))
+        let heightLimit = max(1, min(maximumHeight, visible.height))
+
+        // 小屏幕上允许窗口小于常规最小尺寸，以确保窗口始终完整可见。
+        let width = min(max(state.expandedWidth, min(minimumWidth, widthLimit)), widthLimit)
+        let height = min(max(state.expandedHeight, min(minimumHeight, heightLimit)), heightLimit)
+
+        return NSSize(width: width, height: height)
+    }
+
+    private func constrainedOrigin(
+        _ origin: NSPoint,
+        size: NSSize,
+        visible: NSRect
+    ) -> NSPoint {
+        NSPoint(
+            x: min(max(origin.x, visible.minX), max(visible.minX, visible.maxX - size.width)),
+            y: min(max(origin.y, visible.minY), max(visible.minY, visible.maxY - size.height))
         )
     }
 
@@ -250,15 +428,11 @@ final class ChatFloatWindowController:
         state.isExpanded = false
         panel.minSize = NSSize(width: ballSize, height: ballSize)
         panel.maxSize = NSSize(width: ballSize, height: ballSize)
+        panel.setContentSize(NSSize(width: ballSize, height: ballSize))
 
-        panel.setContentSize(
-            NSSize(width: ballSize, height: ballSize)
-        )
-
-        let screen = panel.screen ?? NSScreen.main ?? NSScreen.screens[0]
         let origin = clampBallOrigin(
             NSPoint(x: state.ballX, y: state.ballY),
-            on: screen
+            on: screen(for: panel)
         )
 
         panel.setFrameOrigin(origin)
@@ -270,95 +444,74 @@ final class ChatFloatWindowController:
     func expand() {
         guard let panel = window, !state.isExpanded else { return }
 
-        savedBallOrigin = panel.frame.origin
+        let currentScreen = screen(for: panel)
+        let visible = currentScreen?.visibleFrame ?? fallbackVisibleFrame()
+        let size = expandedSize(for: visible)
+        let ballOrigin = panel.frame.origin
+
+        savedBallOrigin = ballOrigin
         state.isExpanded = true
 
-        let width = min(
-            max(state.expandedWidth, minimumWidth),
-            maximumWidth
-        )
-
-        let height = min(
-            max(state.expandedHeight, minimumHeight),
-            maximumHeight
-        )
-
+        // minSize/maxSize 必须服从当前显示器的实际可用区域。
         panel.minSize = NSSize(
-            width: minimumWidth,
-            height: minimumHeight
+            width: min(minimumWidth, size.width),
+            height: min(minimumHeight, size.height)
         )
-        panel.maxSize = NSSize(
-            width: maximumWidth,
-            height: maximumHeight
+        panel.maxSize = size
+
+        let centeredOrigin = NSPoint(
+            x: ballOrigin.x + ballSize / 2 - size.width / 2,
+            y: ballOrigin.y + ballSize / 2 - size.height / 2
         )
+        let origin = constrainedOrigin(centeredOrigin, size: size, visible: visible)
 
-        let screen = panel.screen ?? NSScreen.main ?? NSScreen.screens[0]
-        let visible = screen.visibleFrame
-        let ballOrigin = savedBallOrigin ?? panel.frame.origin
-
-        let x = min(
-            max(ballOrigin.x + ballSize / 2 - width / 2, visible.minX),
-            max(visible.minX, visible.maxX - width)
-        )
-
-        let y = min(
-            max(ballOrigin.y + ballSize / 2 - height / 2, visible.minY),
-            max(visible.minY, visible.maxY - height)
-        )
-
-        isChangingSize = true
+        isChangingFrame = true
         panel.setFrame(
-            NSRect(x: x, y: y, width: width, height: height),
-            display: true
+            NSRect(origin: origin, size: size),
+            display: true,
+            animate: false
         )
-        isChangingSize = false
+        isChangingFrame = false
 
         panel.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
     }
 
     // 收起窗口
     func collapse() {
         guard let panel = window, state.isExpanded else { return }
 
-        // 保存展开窗口大小
-        state.expandedWidth = min(
-            max(panel.frame.width, minimumWidth),
-            maximumWidth
-        )
-        state.expandedHeight = min(
-            max(panel.frame.height, minimumHeight),
-            maximumHeight
-        )
+        let currentFrame = panel.frame
+        let currentScreen = screen(for: panel)
+        let visible = currentScreen?.visibleFrame ?? fallbackVisibleFrame()
 
+        state.expandedWidth = currentFrame.width
+        state.expandedHeight = currentFrame.height
         state.isExpanded = false
 
-        let screen = panel.screen ?? NSScreen.main ?? NSScreen.screens[0]
         let origin = clampBallOrigin(
             savedBallOrigin ?? NSPoint(x: state.ballX, y: state.ballY),
-            on: screen
+            on: currentScreen
         )
 
         panel.minSize = NSSize(width: ballSize, height: ballSize)
         panel.maxSize = NSSize(width: ballSize, height: ballSize)
 
-        isChangingSize = true
+        isChangingFrame = true
         panel.setFrame(
-            NSRect(
-                origin: origin,
-                size: NSSize(width: ballSize, height: ballSize)
-            ),
-            display: true
+            NSRect(origin: origin, size: NSSize(width: ballSize, height: ballSize)),
+            display: true,
+            animate: false
         )
-        isChangingSize = false
+        isChangingFrame = false
 
         state.ballX = origin.x
         state.ballY = origin.y
         savedBallOrigin = origin
-
         panel.orderFrontRegardless()
     }
 
-    // 移动窗口
+    // 移动窗口。展开状态下限制整个窗口不离开当前屏幕可见区域。
     func moveWindow(by delta: CGSize) {
         guard let panel = window else { return }
 
@@ -366,16 +519,19 @@ final class ChatFloatWindowController:
         origin.x += delta.width
         origin.y -= delta.height
 
+        if state.isExpanded {
+            let visible = screen(for: panel)?.visibleFrame ?? fallbackVisibleFrame()
+            origin = constrainedOrigin(origin, size: panel.frame.size, visible: visible)
+        }
+
         panel.setFrameOrigin(origin)
     }
 
-    // 悬浮球松开后停在当前位置，不吸附
+    // 悬浮球拖动结束后限制在当前屏幕内，并保存位置。
     func snapBallToEdge() {
         guard let panel = window else { return }
 
-        let screen = panel.screen ?? NSScreen.main ?? NSScreen.screens[0]
-        let origin = clampBallOrigin(panel.frame.origin, on: screen)
-
+        let origin = clampBallOrigin(panel.frame.origin, on: screen(for: panel))
         panel.setFrameOrigin(origin)
 
         state.ballX = origin.x
@@ -383,22 +539,24 @@ final class ChatFloatWindowController:
         savedBallOrigin = origin
     }
 
-    // 保存展开尺寸
     func windowDidResize(_ notification: Notification) {
-        guard
-            !isChangingSize,
-            state.isExpanded,
-            let panel = window
-        else { return }
+        guard !isChangingFrame, state.isExpanded, let panel = window else { return }
 
-        state.expandedWidth = min(
-            max(panel.frame.width, minimumWidth),
-            maximumWidth
-        )
-        state.expandedHeight = min(
-            max(panel.frame.height, minimumHeight),
-            maximumHeight
-        )
+        let visible = screen(for: panel)?.visibleFrame ?? fallbackVisibleFrame()
+        let widthLimit = min(maximumWidth, visible.width)
+        let heightLimit = min(maximumHeight, visible.height)
+
+        let width = min(max(panel.frame.width, min(minimumWidth, widthLimit)), widthLimit)
+        let height = min(max(panel.frame.height, min(minimumHeight, heightLimit)), heightLimit)
+
+        if width != panel.frame.width || height != panel.frame.height {
+            isChangingFrame = true
+            panel.setContentSize(NSSize(width: width, height: height))
+            isChangingFrame = false
+        }
+
+        state.expandedWidth = width
+        state.expandedHeight = height
     }
 }
 
@@ -408,6 +566,7 @@ struct FloatingRootView: View {
     let controller: ChatFloatWindowController
 
     @ObservedObject private var state = FloatingState.shared
+    @State private var lastDragTranslation = CGSize.zero
 
     var body: some View {
         Group {
@@ -419,9 +578,9 @@ struct FloatingRootView: View {
             }
         }
         .frame(
-            minWidth: state.isExpanded ? 340 : 32,
+            minWidth: state.isExpanded ? 1 : 32,
             maxWidth: .infinity,
-            minHeight: state.isExpanded ? 280 : 32,
+            minHeight: state.isExpanded ? 1 : 32,
             maxHeight: .infinity
         )
     }
@@ -429,32 +588,29 @@ struct FloatingRootView: View {
     private var expandedContent: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
-                // 只有标题文字区域可拖动
                 Text("ChatFloat")
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(.secondary)
                     .frame(height: 32)
+                    .contentShape(Rectangle())
                     .gesture(
                         DragGesture()
                             .onChanged { value in
                                 controller.moveWindow(
                                     by: CGSize(
-                                        width: value.translation.width
-                                            - dragState.lastTranslation.width,
-                                        height: value.translation.height
-                                            - dragState.lastTranslation.height
+                                        width: value.translation.width - lastDragTranslation.width,
+                                        height: value.translation.height - lastDragTranslation.height
                                     )
                                 )
-                                dragState.lastTranslation = value.translation
+                                lastDragTranslation = value.translation
                             }
                             .onEnded { _ in
-                                dragState.lastTranslation = .zero
+                                lastDragTranslation = .zero
                             }
                     )
 
                 Spacer(minLength: 8)
 
-                // 独立按钮，不受拖动手势覆盖
                 Button {
                     controller.collapse()
                 } label: {
@@ -465,27 +621,17 @@ struct FloatingRootView: View {
                 }
                 .buttonStyle(.plain)
                 .help("收起悬浮窗")
+                .accessibilityLabel("收起悬浮窗")
             }
             .padding(.horizontal, 10)
             .frame(height: 34)
             .background(Color(nsColor: .windowBackgroundColor))
 
-            PersistentWebView()
-                .frame(
-                    minWidth: 0,
-                    maxWidth: .infinity,
-                    minHeight: 0,
-                    maxHeight: .infinity
-                )
+            WebContentView()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(Color(nsColor: .windowBackgroundColor))
     }
-
-    @State private var dragState = DragState()
-}
-
-private struct DragState {
-    var lastTranslation: CGSize = .zero
 }
 
 // MARK: - Floating Ball
@@ -511,10 +657,7 @@ struct FloatingBallControl: NSViewRepresentable {
         return view
     }
 
-    func updateNSView(
-        _ nsView: FloatingBallNSView,
-        context: Context
-    ) {}
+    func updateNSView(_ nsView: FloatingBallNSView, context: Context) {}
 }
 
 final class FloatingBallNSView: NSView {
@@ -531,17 +674,8 @@ final class FloatingBallNSView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
 
-        // 完整绘制 32 × 32 的圆形
-        let circleRect = bounds.insetBy(dx: 0.5, dy: 0.5)
-        let circle = NSBezierPath(ovalIn: circleRect)
-
-        NSColor(
-            red: 0.12,
-            green: 0.45,
-            blue: 0.95,
-            alpha: 1
-        ).setFill()
-
+        let circle = NSBezierPath(ovalIn: bounds.insetBy(dx: 0.5, dy: 0.5))
+        NSColor(red: 0.12, green: 0.45, blue: 0.95, alpha: 1).setFill()
         circle.fill()
 
         let paragraph = NSMutableParagraphStyle()
@@ -553,11 +687,7 @@ final class FloatingBallNSView: NSView {
             .paragraphStyle: paragraph
         ]
 
-        let text = NSAttributedString(
-            string: "C",
-            attributes: attributes
-        )
-
+        let text = NSAttributedString(string: "C", attributes: attributes)
         let size = text.size()
 
         text.draw(
@@ -579,8 +709,7 @@ final class FloatingBallNSView: NSView {
     override func mouseDragged(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
 
-        if abs(point.x - downPoint.x) > 3 ||
-            abs(point.y - downPoint.y) > 3 {
+        if abs(point.x - downPoint.x) > 3 || abs(point.y - downPoint.y) > 3 {
             didDrag = true
         }
 
