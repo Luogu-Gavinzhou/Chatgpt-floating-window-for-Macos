@@ -46,12 +46,14 @@ struct WindowLayout {
 }
 
 final class ChatFloatPanel: NSPanel {
-    override var canBecomeKey: Bool { styleMask.contains(.resizable) }
-    override var canBecomeMain: Bool { false }
+    override var canBecomeKey: Bool { !styleMask.contains(.nonactivatingPanel) }
+    override var canBecomeMain: Bool { canBecomeKey }
 
     convenience init(frame: CGRect, isBall: Bool) {
-        var style: NSWindow.StyleMask = [.borderless, .nonactivatingPanel]
-        if !isBall { style.insert(.resizable) }
+        // 只有悬浮球不激活应用。聊天窗口需要正常的输入法上下文来组词和选字。
+        let style: NSWindow.StyleMask = isBall
+            ? [.borderless, .nonactivatingPanel]
+            : [.borderless, .resizable]
         self.init(contentRect: frame, styleMask: style, backing: .buffered, defer: false)
         isFloatingPanel = true
         level = isBall ? .init(rawValue: NSWindow.Level.floating.rawValue + 1) : .floating
@@ -139,6 +141,7 @@ final class ChatFloatWindowController: NSWindowController, NSWindowDelegate {
         }
         state.isExpanded = true
         panel.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
         showBall()
     }
 

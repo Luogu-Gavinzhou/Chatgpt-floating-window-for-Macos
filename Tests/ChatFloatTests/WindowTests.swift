@@ -8,6 +8,22 @@ import XCTest
 @testable import ChatFloat
 
 final class WindowTests: XCTestCase {
+    @MainActor
+    func testOnlyChatCanActivateTheAppForTextInput() async {
+        _ = NSApplication.shared
+        let frame = CGRect(x: 0, y: 0, width: 400, height: 300)
+        let chat = ChatFloatPanel(frame: frame, isBall: false)
+        let ball = ChatFloatPanel(frame: CGRect(origin: .zero, size: WindowLayout.ballSize), isBall: true)
+
+        XCTAssertFalse(chat.styleMask.contains(.nonactivatingPanel))
+        XCTAssertTrue(chat.canBecomeKey)
+        XCTAssertTrue(chat.canBecomeMain)
+        XCTAssertFalse(chat.becomesKeyOnlyIfNeeded)
+        XCTAssertTrue(ball.styleMask.contains(.nonactivatingPanel))
+        XCTAssertFalse(ball.canBecomeKey)
+        XCTAssertFalse(ball.canBecomeMain)
+    }
+
     func testSecondaryDisplayWithNegativeCoordinates() {
         let visible = CGRect(x: -1600, y: -300, width: 1600, height: 900)
         let layout = WindowLayout(visible: visible)
