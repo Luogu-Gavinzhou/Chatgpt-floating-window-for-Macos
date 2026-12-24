@@ -20,30 +20,34 @@ ChatFloat 使用原生 macOS 窗口承载官方 ChatGPT 网站，让你在处理
 
 ## 运行环境
 
-- macOS
-- Xcode（建议使用当前受支持的稳定版本）
-- Swift
-- WebKit
-
-> 当前仓库提供单个 Swift 源文件 `AppMain`，尚未包含可直接打开的 Xcode 工程文件。最低 macOS 版本尚未经过验证和声明。
+- macOS 13 或更高版本（部署目标），系统自带 WebKit。
+- 构建需要 Xcode 15 或更高版本和 Swift 5.9 或更高版本。
+- 项目使用 Swift Package Manager，无第三方依赖。
 
 ## 安装与运行
 
-1. 克隆或下载本项目。
-2. 在 Xcode 中创建一个 macOS App 工程。
-3. 将仓库中的 `AppMain` 文件加入工程，并确保它作为应用入口文件参与编译。
-4. 确认应用入口为 `ChatFloatApp`，设置 Bundle Identifier 和代码签名。
-5. 选择 My Mac 作为运行目标并运行。
-6. 首次打开 ChatGPT 时，根据页面提示登录。
+克隆或下载项目，在项目根目录执行以下命令。
+
+```sh
+./build-app.sh
+open .build/ChatFloat.app
+```
+
+脚本生成供本机运行的 Release 应用，使用本地临时签名。可以把 `ChatFloat.app` 拷贝到「应用程序」后运行。首次展开时在 ChatGPT 网页内登录。
+
+日常使用建议始终运行同一份应用。打包脚本使用固定的 Bundle Identifier `io.github.luogu-gavinzhou.ChatFloat`。之前自行创建的 Xcode 工程若使用了不同的标识，可能需要重新登录并设置位置。
+
+开发时可以用 Xcode 打开 `Package.swift`，选择 `ChatFloat` 和 My Mac 运行，也可以执行 `swift run ChatFloat`。在有图形桌面的 Mac 上执行 `swift test` 可运行离线测试，无需登录账号。
 
 ## 使用方法
 
 1. 启动应用后，屏幕上会出现蓝色悬浮球。
 2. 点击悬浮球展开 ChatGPT。
 3. 在悬浮球模式下拖动悬浮球；展开后拖动顶部 ChatFloat 标题区域移动窗口。
-4. 使用 macOS 窗口缩放交互调整展开窗口大小。
+4. 拖动展开窗口的边缘或角落调整大小。
 5. 点击右上角的减号按钮收起窗口。
-6. 应用会记住悬浮球位置和展开窗口尺寸。
+6. 应用独立保存悬浮球位置和展开窗口尺寸。移动展开窗口不会改变悬浮球位置。
+7. 网页加载失败时点击「重新加载」重新打开 ChatGPT 首页。
 
 ## 技术结构
 
@@ -57,7 +61,7 @@ ChatFloat 使用原生 macOS 窗口承载官方 ChatGPT 网站，让你在处理
 | `ChatFloatPanel` | 可成为 Key Window 的无标题栏浮动面板 |
 | `ChatFloatWindowController` | 窗口展开、收起、拖动、屏幕边界和尺寸约束 |
 | `FloatingRootView` | 悬浮球与展开内容切换 |
-| `FloatingBallNSView` | 悬浮球绘制、点击和拖动事件 |
+| `DragSurfaceView` | 悬浮球点击、屏幕坐标拖动和标题栏收起按钮 |
 
 ## 隐私与安全
 
@@ -65,18 +69,16 @@ ChatFloat 使用原生 macOS 窗口承载官方 ChatGPT 网站，让你在处理
 - 使用 WebKit 默认网站数据存储；登录 Cookie 和网页数据由 WebKit 管理。
 - 当前源码没有自行实现 ChatGPT API 调用，也没有发现主动上传用户对话或遥测数据的代码路径。
 - ChatGPT 登录状态受网站认证策略影响，不能保证永久有效。
-- 应用内导航允许 ChatGPT / OpenAI 域名及列出的常见身份认证域名；其他主框架网页地址交由系统浏览器打开。
+- 应用内允许通过 HTTPS 默认端口访问 `chatgpt.com`、`openai.com` 及其子域，以及 `accounts.google.com`、`appleid.apple.com`、`login.microsoftonline.com` 和 `login.live.com`。其他普通主框架网页链接交给系统浏览器打开。跨域子框架由 WebKit 处理。
 - 不要在不可信设备上登录个人账号。
 
 > 域名白名单可能需要随着官方登录流程变化而维护。不要将不受信任的网页加入应用内白名单。
 
 ## 当前限制与后续工作
 
-- 尚未提供正式的 Xcode 工程文件和可复现的 Release 构建流程。
-- 尚未在不同 macOS 版本、不同屏幕缩放比例和多显示器组合上完成运行验证。
-- 尚无自动化 UI 测试和 CI 构建。
-- 全局快捷键和设置界面尚未实现。
-- OAuth 登录可能随身份提供商流程变化，需要在实际环境中验证。
+- 在 Apple Silicon、macOS 14.4.1、Xcode 15.3 上进行了本地验证。不同系统版本、多显示器和全屏应用的实际显示行为仍需分别验证。
+- 窗口使用 AppKit 的浮动层级。系统级界面和部分独占全屏应用可能覆盖它。
+- 登录弹窗复用当前网页视图。第三方身份提供商可能限制内嵌浏览器或要求独立弹窗。
 
 ## 参与贡献
 
