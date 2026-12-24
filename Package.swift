@@ -1,4 +1,7 @@
 // swift-tools-version: 5.9
+// SPDX-FileCopyrightText: 2026 Luogu-Gavinzhou
+// SPDX-License-Identifier: MIT
+
 import PackageDescription
 
 let package = Package(

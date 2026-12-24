@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Luogu-Gavinzhou
+// SPDX-License-Identifier: MIT
+
 import Foundation
 import Combine
 

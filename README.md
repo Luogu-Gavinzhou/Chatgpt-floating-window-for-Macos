@@ -1,8 +1,8 @@
 # 重要提醒 Warning
 
- 本项目由 AI 辅助生成，仅供学习。不保证不存在漏洞，未经安全评估请勿用于生产。使用风险由使用者自行承担，采用 MIT 许可证。
+本项目由 AI 辅助生成，旨在帮助学习。不保证不存在漏洞，未经安全评估请勿用于生产。使用风险由使用者自行承担。项目采用 [MIT 许可证](LICENSE)。
 
-This project is AI-assisted and for learning purposes only. No guarantee is made that it is free of vulnerabilities or bugs. Do not use it in production without proper security review. All risks arising from use are borne by the user. Licensed under MIT.
+This project was developed with AI assistance for educational purposes. No guarantee is made that it is free of vulnerabilities or bugs. Do not use it in production without proper security review. All risks arising from use are borne by the user. Licensed under the [MIT License](LICENSE).
 
 # ChatFloat for macOS
 
