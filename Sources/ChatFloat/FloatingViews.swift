@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 @MainActor
-struct FloatingRootView: View {
+struct FloatingBallView: View {
     private weak var controller: ChatFloatWindowController?
     @ObservedObject private var state: FloatingState
 
@@ -12,31 +12,38 @@ struct FloatingRootView: View {
     }
 
     var body: some View {
-        if state.isExpanded {
-            VStack(spacing: 0) {
-                Text("ChatFloat")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .padding(.leading, 10)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .frame(height: 34)
-                    .overlay { DragSurface(controller: controller, isBall: false) }
-
-                WebContentView()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+        Circle()
+            .fill(Color(red: 0.12, green: 0.45, blue: 0.95))
+            .overlay {
+                Text("C")
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundStyle(.white)
+                    .accessibilityHidden(true)
             }
-            .background(Color(nsColor: .windowBackgroundColor))
-        } else {
-            Circle()
-                .fill(Color(red: 0.12, green: 0.45, blue: 0.95))
-                .overlay {
-                    Text("C")
-                        .font(.system(size: 15, weight: .bold))
-                        .foregroundStyle(.white)
-                        .accessibilityHidden(true)
-                }
-                .overlay { DragSurface(controller: controller, isBall: true) }
+            .overlay {
+                DragSurface(controller: controller, isBall: true, isExpanded: state.isExpanded)
+            }
+    }
+}
+
+@MainActor
+struct ChatPanelView: View {
+    weak var controller: ChatFloatWindowController?
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Text("ChatFloat")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(.secondary)
+                .padding(.leading, 10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(height: 34)
+                .overlay { DragSurface(controller: controller, isBall: false) }
+
+            WebContentView()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .background(Color(nsColor: .windowBackgroundColor))
     }
 }
 
@@ -58,13 +65,13 @@ struct WindowDrag {
 private struct DragSurface: NSViewRepresentable {
     weak var controller: ChatFloatWindowController?
     let isBall: Bool
+    var isExpanded = false
 
     func makeNSView(context: Context) -> DragSurfaceView {
         let view = DragSurfaceView()
         if isBall {
             view.setAccessibilityElement(true)
             view.setAccessibilityRole(.button)
-            view.setAccessibilityLabel("展开 ChatGPT")
         } else {
             view.addCollapseButton()
         }
@@ -73,6 +80,11 @@ private struct DragSurface: NSViewRepresentable {
 
     func updateNSView(_ view: DragSurfaceView, context: Context) {
         view.controller = controller
+        if isBall {
+            let label = isExpanded ? "将 ChatGPT 窗口移回屏幕内" : "展开 ChatGPT"
+            view.setAccessibilityLabel(label)
+            view.toolTip = label
+        }
     }
 }
 
@@ -107,7 +119,7 @@ final class DragSurfaceView: NSView {
     }
 
     override func accessibilityPerformPress() -> Bool {
-        guard let controller, !controller.state.isExpanded else { return false }
+        guard let controller, window === controller.ballPanel else { return false }
         controller.expand()
         return true
     }
@@ -128,19 +140,19 @@ final class DragSurfaceView: NSView {
         guard let window else { return }
         let pointer = window.convertPoint(toScreen: event.locationInWindow)
         if let origin = drag?.origin(at: pointer) {
-            controller?.moveWindow(to: origin, pointer: pointer)
+            controller?.moveWindow(window, to: origin, pointer: pointer)
         }
     }
 
     override func mouseUp(with event: NSEvent) {
         // 快速拖动时，抬起位置可能晚于最后一次 mouseDragged。
         updateDrag(with: event)
-        guard let drag else { return }
+        guard let drag, let window, let controller else { return }
         self.drag = nil
         if drag.didDrag {
-            controller?.finishDrag()
-        } else if controller?.state.isExpanded == false {
-            controller?.expand()
+            controller.finishDrag(window)
+        } else if window === controller.ballPanel {
+            controller.expand()
         }
     }
 }

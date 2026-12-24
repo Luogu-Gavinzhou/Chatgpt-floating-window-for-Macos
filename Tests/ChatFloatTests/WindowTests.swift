@@ -11,7 +11,8 @@ final class WindowTests: XCTestCase {
         let ball = layout.frame(origin: CGPoint(x: -3, y: -500), size: WindowLayout.ballSize)
         XCTAssertEqual(ball.origin, CGPoint(x: -32, y: -300))
         let expanded = layout.expandedFrame(around: ball, preferred: CGSize(width: 760, height: 620))
-        XCTAssertEqual(expanded.origin, CGPoint(x: -760, y: -300))
+        XCTAssertEqual(expanded.size, CGSize(width: 760, height: 620))
+        XCTAssertFalse(expanded.intersects(ball))
         XCTAssertTrue(visible.contains(expanded))
     }
 
@@ -39,7 +40,7 @@ final class WindowTests: XCTestCase {
     }
 
     @MainActor
-    func testPanelRestoresSizeAndBallIndependently() async throws {
+    func testBallStaysVisibleAndRecallsChatWithoutLosingSize() async throws {
         _ = NSApplication.shared
         let visible = try XCTUnwrap(NSScreen.main?.visibleFrame)
         try XCTSkipIf(visible.width < 600 || visible.height < 450, "Requires a 600 × 450 desktop")
@@ -47,10 +48,16 @@ final class WindowTests: XCTestCase {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let state = FloatingState(defaults: defaults)
+        state.ballOrigin = CGPoint(x: visible.minX + 80, y: visible.minY + 150)
         let controller = ChatFloatWindowController(state: state)
         let panel = try XCTUnwrap(controller.window as? ChatFloatPanel)
+        let ball = controller.ballPanel
         panel.alphaValue = 0.01
-        defer { panel.orderOut(nil) }
+        ball.alphaValue = 0.01
+        defer {
+            panel.orderOut(nil)
+            ball.orderOut(nil)
+        }
 
         // 以本地 HTML 预加载同一网页视图，测试不访问网络。
         let store = WebViewStore.shared
@@ -61,29 +68,69 @@ final class WindowTests: XCTestCase {
         await fulfillment(of: [ready], timeout: 10)
         XCTAssertEqual(store.phase, .loaded)
 
-        panel.orderFrontRegardless()
+        controller.showBall()
+        XCTAssertTrue(ball.isVisible)
+        XCTAssertFalse(panel.isVisible)
+        XCTAssertFalse(ball.styleMask.contains(.resizable))
+        XCTAssertEqual(ball.maxSize, WindowLayout.ballSize)
         XCTAssertEqual(panel.level, .floating)
-        XCTAssertFalse(panel.hidesOnDeactivate)
-        XCTAssertTrue(panel.collectionBehavior.contains([.canJoinAllSpaces, .fullScreenAuxiliary, .canJoinAllApplications]))
-        XCTAssertFalse(panel.styleMask.contains(.resizable))
-        let ball = CGPoint(x: visible.minX + 80, y: visible.minY + 150)
-        controller.moveWindow(to: ball, pointer: ball)
-        controller.finishDrag()
-        controller.expand()
+        XCTAssertGreaterThan(ball.level.rawValue, panel.level.rawValue)
+        for window in [ball, panel] {
+            XCTAssertFalse(window.hidesOnDeactivate)
+            XCTAssertTrue(window.collectionBehavior.contains([.canJoinAllSpaces, .fullScreenAuxiliary, .canJoinAllApplications]))
+        }
+
+        ball.contentView?.layoutSubtreeIfNeeded()
+        let center = CGPoint(x: 16, y: 16)
+        let surface = try XCTUnwrap(ball.contentView?.hitTest(center) as? DragSurfaceView)
+        XCTAssertTrue(surface.accessibilityPerformPress())
         panel.contentView?.layoutSubtreeIfNeeded()
+        XCTAssertTrue(panel.isVisible)
+        XCTAssertTrue(ball.isVisible)
+        XCTAssertEqual(ball.frame, CGRect(origin: state.ballOrigin, size: WindowLayout.ballSize))
         XCTAssertTrue(panel.styleMask.contains(.resizable))
         XCTAssertTrue(panel.canBecomeKey)
-        XCTAssertEqual(panel.maxSize, WindowLayout(visible: visible).maximumSize)
+        let layout = WindowLayout(visible: visible)
+        XCTAssertEqual(panel.maxSize, layout.maximumSize)
 
         let smaller = CGSize(width: 410, height: 320)
         panel.setContentSize(smaller)
-        let moved = CGPoint(x: visible.minX + 110, y: visible.minY + 80)
-        controller.moveWindow(to: moved, pointer: moved)
-        controller.finishDrag()
-        XCTAssertEqual(panel.frame.origin, moved)
+        let below = CGPoint(x: visible.minX + 110, y: visible.minY - smaller.height + 30)
+        let pointer = CGPoint(x: below.x + 20, y: visible.minY + 12)
+        controller.moveWindow(panel, to: below, pointer: pointer)
+        XCTAssertEqual(panel.frame.origin, below)
+        controller.finishDrag(panel)
+        XCTAssertEqual(panel.frame.origin, below)
+        XCTAssertEqual(ball.frame.origin, state.ballOrigin)
+        controller.windowDidEndLiveResize(Notification(name: NSWindow.didEndLiveResizeNotification, object: panel))
+        XCTAssertEqual(panel.frame.origin, below)
+
+        let movedBall = CGPoint(x: visible.maxX - 60, y: visible.minY + 100)
+        controller.moveWindow(ball, to: movedBall, pointer: movedBall)
+        controller.finishDrag(ball)
+        XCTAssertEqual(ball.frame.origin, movedBall)
+        XCTAssertEqual(panel.frame.origin, below)
+
+        // 已展开时再次点击悬浮球，应找回同一窗口并保留上次调整的尺寸。
+        let hidden = CGPoint(x: below.x, y: visible.minY - smaller.height - 5)
+        controller.moveWindow(panel, to: hidden, pointer: pointer)
+        controller.finishDrag(panel)
+        XCTAssertFalse(visible.intersects(panel.frame))
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            let event = try XCTUnwrap(NSEvent.mouseEvent(
+                with: type, location: center, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: ball.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1
+            ))
+            ball.sendEvent(event)
+        }
+        XCTAssertTrue(panel.isVisible)
+        XCTAssertEqual(panel.frame, layout.expandedFrame(around: ball.frame, preferred: smaller))
+        XCTAssertTrue(visible.contains(panel.frame))
+        XCTAssertTrue(store.webView.window === panel)
         controller.collapse()
-        XCTAssertEqual(panel.frame, CGRect(origin: ball, size: WindowLayout.ballSize))
-        XCTAssertEqual(panel.maxSize, WindowLayout.ballSize)
+        XCTAssertFalse(panel.isVisible)
+        XCTAssertTrue(ball.isVisible)
+        XCTAssertEqual(ball.frame, CGRect(origin: movedBall, size: WindowLayout.ballSize))
         controller.expand()
         XCTAssertEqual(panel.frame.size, smaller)
         XCTAssertGreaterThan(panel.maxSize.width, smaller.width)
@@ -94,7 +141,7 @@ final class WindowTests: XCTestCase {
         controller.collapse()
 
         let restored = FloatingState(defaults: defaults)
-        XCTAssertEqual(restored.ballOrigin, ball)
+        XCTAssertEqual(restored.ballOrigin, movedBall)
         XCTAssertEqual(restored.expandedSize, larger)
         XCTAssertFalse(restored.isExpanded)
         XCTAssertEqual(store.phase, .loaded)

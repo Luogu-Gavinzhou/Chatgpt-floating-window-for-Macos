@@ -18,67 +18,89 @@ struct WindowLayout {
                height: min(max(preferred.height, minimumSize.height), maximumSize.height))
     }
 
-    func frame(origin: CGPoint, size: CGSize) -> CGRect {
+    func frame(origin: CGPoint, size: CGSize, allowBelowScreen: Bool = false) -> CGRect {
         let x = max(visible.minX, min(origin.x, visible.maxX - size.width))
-        let y = max(visible.minY, min(origin.y, visible.maxY - size.height))
-        return CGRect(origin: CGPoint(x: x, y: y), size: size)
+        let y = min(origin.y, visible.maxY - size.height)
+        return CGRect(origin: CGPoint(x: x, y: allowBelowScreen ? y : max(visible.minY, y)), size: size)
     }
 
     func expandedFrame(around ball: CGRect, preferred: CGSize) -> CGRect {
         let size = expandedSize(preferred)
-        let origin = CGPoint(x: ball.midX - size.width / 2, y: ball.midY - size.height / 2)
+        let gap: CGFloat = 8
+        var origin = CGPoint(x: ball.midX - size.width / 2, y: ball.midY - size.height / 2)
+        // 有空间时把聊天窗口放在球旁边，避免挡住网页。
+        if ball.maxX + gap + size.width <= visible.maxX {
+            origin.x = ball.maxX + gap
+        } else if ball.minX - gap - size.width >= visible.minX {
+            origin.x = ball.minX - gap - size.width
+        } else if ball.maxY + gap + size.height <= visible.maxY {
+            origin.y = ball.maxY + gap
+        } else if ball.minY - gap - size.height >= visible.minY {
+            origin.y = ball.minY - gap - size.height
+        }
         return frame(origin: origin, size: size)
     }
 }
 
 final class ChatFloatPanel: NSPanel {
-    // 只有展开后才需要接收键盘输入。
     override var canBecomeKey: Bool { styleMask.contains(.resizable) }
     override var canBecomeMain: Bool { false }
+
+    convenience init(frame: CGRect, isBall: Bool) {
+        var style: NSWindow.StyleMask = [.borderless, .nonactivatingPanel]
+        if !isBall { style.insert(.resizable) }
+        self.init(contentRect: frame, styleMask: style, backing: .buffered, defer: false)
+        isFloatingPanel = true
+        level = isBall ? .init(rawValue: NSWindow.Level.floating.rawValue + 1) : .floating
+        becomesKeyOnlyIfNeeded = isBall
+        isReleasedWhenClosed = false
+        hidesOnDeactivate = false
+        collectionBehavior = [
+            .canJoinAllSpaces, .canJoinAllApplications, .fullScreenAuxiliary, .stationary
+        ]
+        isOpaque = false
+        backgroundColor = .clear
+        hasShadow = true
+        isMovableByWindowBackground = false
+        title = isBall ? "ChatFloat 悬浮球" : "ChatFloat"
+    }
+
+    func host<Content: View>(_ content: Content) {
+        // NSHostingView 直接作为 contentView 时会重写窗口的 minSize/maxSize。
+        let container = NSView(frame: NSRect(origin: .zero, size: frame.size))
+        let host = NSHostingView(rootView: content)
+        host.sizingOptions = []
+        host.frame = container.bounds
+        host.autoresizingMask = [.width, .height]
+        container.addSubview(host)
+        contentView = container
+    }
 }
 
 @MainActor
 final class ChatFloatWindowController: NSWindowController, NSWindowDelegate {
     let state: FloatingState
+    let ballPanel: ChatFloatPanel
     private var isAdjusting = false
     private var dragPointer: CGPoint?
 
     init(state: FloatingState) {
         self.state = state
         let layout = Self.layout(at: state.ballOrigin)
-        let panel = ChatFloatPanel(
-            contentRect: layout.frame(origin: state.ballOrigin, size: WindowLayout.ballSize),
-            styleMask: [.borderless, .nonactivatingPanel],
-            backing: .buffered,
-            defer: false
-        )
-        super.init(window: panel)
+        let ball = layout.frame(origin: state.ballOrigin, size: WindowLayout.ballSize)
+        ballPanel = ChatFloatPanel(frame: ball, isBall: true)
+        let frame = layout.expandedFrame(around: ball, preferred: state.expandedSize)
+        let chat = ChatFloatPanel(frame: frame, isBall: false)
+        super.init(window: chat)
 
-        panel.delegate = self
-        panel.level = .floating
-        panel.isFloatingPanel = true
-        panel.isReleasedWhenClosed = false
-        panel.hidesOnDeactivate = false
-        panel.collectionBehavior = [
-            .canJoinAllSpaces, .canJoinAllApplications, .fullScreenAuxiliary, .stationary
-        ]
-        panel.isOpaque = false
-        panel.backgroundColor = .clear
-        panel.hasShadow = true
-        panel.isMovableByWindowBackground = false
-        panel.title = "ChatFloat"
-
-        // NSHostingView 直接作为 contentView 时会重写窗口的 minSize/maxSize。
-        let container = NSView(frame: NSRect(origin: .zero, size: WindowLayout.ballSize))
-        let host = NSHostingView(rootView: FloatingRootView(controller: self))
-        host.sizingOptions = []
-        host.frame = container.bounds
-        host.autoresizingMask = [.width, .height]
-        container.addSubview(host)
-        panel.contentView = container
-        restoreBall()
+        ballPanel.host(FloatingBallView(controller: self))
+        ballPanel.minSize = WindowLayout.ballSize
+        ballPanel.maxSize = WindowLayout.ballSize
+        chat.delegate = self
+        // 首次点击再创建网页视图，收起窗口时保留同一个视图和草稿。
+        chat.contentView = nil
         NotificationCenter.default.addObserver(
-            self, selector: #selector(fitToScreen(_:)),
+            self, selector: #selector(screensChanged),
             name: NSApplication.didChangeScreenParametersNotification, object: nil
         )
     }
@@ -91,64 +113,61 @@ final class ChatFloatWindowController: NSWindowController, NSWindowDelegate {
         return WindowLayout(visible: screen?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1024, height: 768))
     }
 
-    private func apply(_ frame: CGRect, layout: WindowLayout) {
-        guard let panel = window as? ChatFloatPanel else { return }
+    private func applyChatFrame(_ frame: CGRect, layout: WindowLayout) {
+        guard let panel = window else { return }
         isAdjusting = true
         defer { isAdjusting = false }
-        panel.becomesKeyOnlyIfNeeded = !state.isExpanded
-        if state.isExpanded {
-            panel.styleMask.insert(.resizable)
-            // 上限取决于屏幕可用区域，与用户上次保存的尺寸无关。
-            panel.maxSize = layout.maximumSize
-            panel.minSize = layout.minimumSize
-        } else {
-            panel.styleMask.remove(.resizable)
-            panel.minSize = WindowLayout.ballSize
-            panel.maxSize = WindowLayout.ballSize
-        }
+        panel.maxSize = layout.maximumSize
+        panel.minSize = layout.minimumSize
         panel.setFrame(frame, display: true)
-        panel.invalidateShadow()
     }
 
-    private func restoreBall() {
-        let layout = Self.layout(at: state.ballOrigin)
-        apply(layout.frame(origin: state.ballOrigin, size: WindowLayout.ballSize), layout: layout)
+    func showBall() {
+        ballPanel.orderFrontRegardless()
     }
 
     func expand() {
-        guard let panel = window, !state.isExpanded else { return }
-        let ball = panel.frame
-        let layout = Self.layout(at: ball.origin, fallback: panel.screen)
+        guard let panel = window as? ChatFloatPanel else { return }
+        let ball = ballPanel.frame
+        let layout = Self.layout(at: ball.origin, fallback: ballPanel.screen)
+        applyChatFrame(layout.expandedFrame(around: ball, preferred: state.expandedSize), layout: layout)
+        if panel.contentView == nil {
+            panel.host(ChatPanelView(controller: self))
+        }
         state.isExpanded = true
-        apply(layout.expandedFrame(around: ball, preferred: state.expandedSize), layout: layout)
         panel.makeKeyAndOrderFront(nil)
+        showBall()
     }
 
     func collapse() {
-        guard let panel = window, state.isExpanded else { return }
+        window?.orderOut(nil)
         state.isExpanded = false
-        panel.resignKey()
-        restoreBall()
-        panel.orderFrontRegardless()
     }
 
-    func moveWindow(to origin: CGPoint, pointer: CGPoint) {
-        guard let panel = window else { return }
+    func moveWindow(_ panel: NSWindow, to origin: CGPoint, pointer: CGPoint) {
         dragPointer = pointer
         // 拖动期间允许跨越拼接屏幕的边界，松手后再按指针所在屏幕约束。
         panel.setFrameOrigin(origin)
     }
 
-    func finishDrag() {
-        guard let panel = window, let pointer = dragPointer else { return }
+    func finishDrag(_ panel: NSWindow) {
+        guard let pointer = dragPointer else { return }
         dragPointer = nil
         let layout = Self.layout(at: pointer, fallback: panel.screen)
-        let size = state.isExpanded ? layout.expandedSize(state.expandedSize) : WindowLayout.ballSize
-        let frame = layout.frame(origin: panel.frame.origin, size: size)
-        apply(frame, layout: layout)
-        if !state.isExpanded {
+        if panel === ballPanel {
+            let frame = layout.frame(origin: panel.frame.origin, size: WindowLayout.ballSize)
+            ballPanel.setFrameOrigin(frame.origin)
             state.ballOrigin = frame.origin
+        } else {
+            fitChat(to: layout)
         }
+    }
+
+    private func fitChat(to layout: WindowLayout) {
+        guard let panel = window, state.isExpanded, !isAdjusting else { return }
+        let size = layout.expandedSize(state.expandedSize)
+        let frame = layout.frame(origin: panel.frame.origin, size: size, allowBelowScreen: true)
+        applyChatFrame(frame, layout: layout)
     }
 
     func windowDidResize(_ notification: Notification) {
@@ -157,18 +176,19 @@ final class ChatFloatWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func windowDidEndLiveResize(_ notification: Notification) {
-        fitToScreen(notification)
+        fitChatOnCurrentScreen()
     }
 
-    @objc private func fitToScreen(_ notification: Notification) {
-        guard let panel = window, !isAdjusting else { return }
-        guard state.isExpanded else {
-            restoreBall()
-            return
-        }
-        let center = CGPoint(x: panel.frame.midX, y: panel.frame.midY)
-        let layout = Self.layout(at: center, fallback: panel.screen)
-        let size = layout.expandedSize(state.expandedSize)
-        apply(layout.frame(origin: panel.frame.origin, size: size), layout: layout)
+    private func fitChatOnCurrentScreen() {
+        guard let panel = window else { return }
+        let title = CGPoint(x: panel.frame.midX, y: panel.frame.maxY - 17)
+        fitChat(to: Self.layout(at: title, fallback: panel.screen))
+    }
+
+    @objc private func screensChanged(_ notification: Notification) {
+        let layout = Self.layout(at: state.ballOrigin)
+        let ball = layout.frame(origin: state.ballOrigin, size: WindowLayout.ballSize)
+        ballPanel.setFrameOrigin(ball.origin)
+        fitChatOnCurrentScreen()
     }
 }

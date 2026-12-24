@@ -20,11 +20,11 @@ final class ChatFloatAppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.regular)
         let controller = ChatFloatWindowController(state: FloatingState(defaults: .standard))
         self.controller = controller
-        controller.window?.orderFrontRegardless()
+        controller.showBall()
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        controller?.window?.orderFrontRegardless()
+        controller?.showBall()
         return false
     }
 
