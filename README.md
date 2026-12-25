@@ -6,6 +6,8 @@ This project was developed with AI assistance for educational purposes. No guara
 
 # ChatFloat for macOS
 
+[下载最新版本](https://github.com/Luogu-Gavinzhou/Chatgpt-floating-window-for-Macos/releases/latest) · [更新日志](CHANGELOG.md)
+
 一个轻量、简洁的 macOS ChatGPT 悬浮窗工具。
 
 **不需要单独配置 API Key，使用你自己的 ChatGPT 网页账号即可。**
@@ -32,14 +34,16 @@ ChatFloat 使用原生 macOS 窗口承载官方 ChatGPT 网站，让你在处理
 
 ## 安装与运行
 
-克隆或下载项目，在项目根目录执行以下命令。
+在 [Releases](https://github.com/Luogu-Gavinzhou/Chatgpt-floating-window-for-Macos/releases) 下载应用压缩包，解压后将 `ChatFloat.app` 拖入「应用程序」。升级前请先保存草稿并退出旧版。发布包使用临时签名，未经 Apple 公证。
+
+自行构建时，克隆或下载项目，在项目根目录执行以下命令。
 
 ```sh
 ./build-app.sh
 open .build/ChatFloat.app
 ```
 
-脚本生成供本机运行的 Release 应用，使用本地临时签名。可以把 `ChatFloat.app` 拷贝到「应用程序」后运行。首次展开时在 ChatGPT 网页内登录。
+脚本默认生成适用于本机架构的应用。使用 `./build-app.sh --universal` 可同时构建 Apple 芯片和 Intel 两种架构。首次展开时在 ChatGPT 网页内登录。
 
 日常使用建议始终运行同一份应用。打包脚本使用固定的 Bundle Identifier `io.github.luogu-gavinzhou.ChatFloat`。之前自行创建的 Xcode 工程若使用了不同的标识，可能需要重新登录并设置位置。
 

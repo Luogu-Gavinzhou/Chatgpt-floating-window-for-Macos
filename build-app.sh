@@ -5,8 +5,15 @@
 set -eu
 cd "$(dirname "$0")"
 
-swift build -c release
-bin_dir="$(swift build -c release --show-bin-path)"
+if [ "$#" -eq 1 ] && [ "$1" = "--universal" ]; then
+    set -- --arch arm64 --arch x86_64
+elif [ "$#" -ne 0 ]; then
+    echo "Usage: $0 [--universal]" >&2
+    exit 2
+fi
+
+swift build -c release "$@"
+bin_dir="$(swift build -c release "$@" --show-bin-path)"
 app=".build/ChatFloat.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 install -m 755 "$bin_dir/ChatFloat" "$app/Contents/MacOS/ChatFloat"
@@ -20,8 +27,8 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
     <key>CFBundleIdentifier</key><string>io.github.luogu-gavinzhou.ChatFloat</string>
     <key>CFBundleName</key><string>ChatFloat</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>1.0</string>
-    <key>CFBundleVersion</key><string>1</string>
+    <key>CFBundleShortVersionString</key><string>1.1.0</string>
+    <key>CFBundleVersion</key><string>2</string>
     <key>LSMinimumSystemVersion</key><string>13.0</string>
     <key>NSHighResolutionCapable</key><true/>
 </dict>
