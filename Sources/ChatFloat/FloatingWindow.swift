@@ -63,8 +63,10 @@ final class ChatFloatPanel: NSPanel {
         collectionBehavior = [
             .canJoinAllSpaces, .canJoinAllApplications, .fullScreenAuxiliary, .stationary
         ]
-        isOpaque = false
-        backgroundColor = .clear
+        // 只有圆形悬浮球需要透明背景。聊天窗口使用不透明背景以减少合成开销。
+        isOpaque = !isBall
+        backgroundColor = isBall ? .clear : .windowBackgroundColor
+        animationBehavior = .none
         hasShadow = true
         isMovableByWindowBackground = false
         title = isBall ? "ChatFloat 悬浮球" : "ChatFloat"
@@ -87,6 +89,7 @@ final class ChatFloatWindowController: NSWindowController, NSWindowDelegate {
     let state: FloatingState
     let ballPanel: ChatFloatPanel
     private var isAdjusting = false
+    private var isLiveResizing = false
     private var dragPointer: CGPoint?
 
     init(state: FloatingState) {
@@ -102,7 +105,7 @@ final class ChatFloatWindowController: NSWindowController, NSWindowDelegate {
         ballPanel.minSize = WindowLayout.ballSize
         ballPanel.maxSize = WindowLayout.ballSize
         chat.delegate = self
-        // 首次点击再创建网页视图，收起窗口时保留同一个视图和草稿。
+        // 首次点击再挂载网页视图，收起窗口时保留同一个视图和草稿。
         chat.contentView = nil
         NotificationCenter.default.addObserver(
             self, selector: #selector(screensChanged),
@@ -122,9 +125,13 @@ final class ChatFloatWindowController: NSWindowController, NSWindowDelegate {
         guard let panel = window else { return }
         isAdjusting = true
         defer { isAdjusting = false }
-        panel.maxSize = layout.maximumSize
-        panel.minSize = layout.minimumSize
-        panel.setFrame(frame, display: true)
+        if panel.maxSize != layout.maximumSize { panel.maxSize = layout.maximumSize }
+        if panel.minSize != layout.minimumSize { panel.minSize = layout.minimumSize }
+        if panel.frame.size != frame.size {
+            panel.setFrame(frame, display: true)
+        } else if panel.frame.origin != frame.origin {
+            panel.setFrameOrigin(frame.origin)
+        }
     }
 
     func showBall() {
@@ -139,10 +146,10 @@ final class ChatFloatWindowController: NSWindowController, NSWindowDelegate {
         if panel.contentView == nil {
             panel.host(ChatPanelView(controller: self))
         }
-        state.isExpanded = true
+        if !state.isExpanded { state.isExpanded = true }
         panel.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
-        showBall()
+        if !ballPanel.isVisible { showBall() }
     }
 
     func collapse() {
@@ -153,7 +160,7 @@ final class ChatFloatWindowController: NSWindowController, NSWindowDelegate {
     func moveWindow(_ panel: NSWindow, to origin: CGPoint, pointer: CGPoint) {
         dragPointer = pointer
         // 拖动期间允许跨越拼接屏幕的边界，松手后再按指针所在屏幕约束。
-        panel.setFrameOrigin(origin)
+        if panel.frame.origin != origin { panel.setFrameOrigin(origin) }
     }
 
     func finishDrag(_ panel: NSWindow) {
@@ -162,7 +169,7 @@ final class ChatFloatWindowController: NSWindowController, NSWindowDelegate {
         let layout = Self.layout(at: pointer, fallback: panel.screen)
         if panel === ballPanel {
             let frame = layout.frame(origin: panel.frame.origin, size: WindowLayout.ballSize)
-            ballPanel.setFrameOrigin(frame.origin)
+            if ballPanel.frame.origin != frame.origin { ballPanel.setFrameOrigin(frame.origin) }
             state.ballOrigin = frame.origin
         } else {
             fitChat(to: layout)
@@ -176,12 +183,24 @@ final class ChatFloatWindowController: NSWindowController, NSWindowDelegate {
         applyChatFrame(frame, layout: layout)
     }
 
+    func windowWillStartLiveResize(_ notification: Notification) {
+        isLiveResizing = true
+    }
+
     func windowDidResize(_ notification: Notification) {
+        guard !isLiveResizing else { return }
+        saveExpandedSize()
+    }
+
+    private func saveExpandedSize() {
         guard state.isExpanded, !isAdjusting, let panel = window else { return }
         state.expandedSize = panel.frame.size
     }
 
     func windowDidEndLiveResize(_ notification: Notification) {
+        // 连续缩放期间只让 AppKit 调整窗口，结束后按最终尺寸保存和定位。
+        isLiveResizing = false
+        saveExpandedSize()
         fitChatOnCurrentScreen()
     }
 

@@ -24,6 +24,11 @@ final class ChatFloatAppDelegate: NSObject, NSApplicationDelegate {
         let controller = ChatFloatWindowController(state: FloatingState(defaults: .standard))
         self.controller = controller
         controller.showBall()
+
+        // 先显示悬浮球，下一轮主循环只初始化 WebKit，点击展开后才访问网页。
+        DispatchQueue.main.async {
+            _ = WebViewStore.shared
+        }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {

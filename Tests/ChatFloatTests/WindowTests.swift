@@ -45,6 +45,30 @@ final class WindowTests: XCTestCase {
     }
 
     @MainActor
+    func testLiveResizePersistsOnlyTheFinalSize() async throws {
+        _ = NSApplication.shared
+        let suite = "ChatFloatTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let state = FloatingState(defaults: defaults)
+        let initial = CGSize(width: 420, height: 310)
+        state.expandedSize = initial
+        let controller = ChatFloatWindowController(state: state)
+        let panel = try XCTUnwrap(controller.window)
+        state.isExpanded = true
+        controller.windowWillStartLiveResize(Notification(name: NSWindow.willStartLiveResizeNotification, object: panel))
+        for width in 421...460 {
+            panel.setContentSize(CGSize(width: width, height: 320))
+        }
+        XCTAssertEqual(state.expandedSize, initial)
+        controller.windowDidEndLiveResize(Notification(name: NSWindow.didEndLiveResizeNotification, object: panel))
+        XCTAssertEqual(state.expandedSize, CGSize(width: 460, height: 320))
+        XCTAssertEqual(panel.frame.size, state.expandedSize)
+        panel.setContentSize(initial)
+        XCTAssertEqual(state.expandedSize, initial)
+    }
+
+    @MainActor
     func testInvalidPreferencesAndValidZeroCoordinates() async throws {
         let suite = "ChatFloatTests.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -90,6 +114,8 @@ final class WindowTests: XCTestCase {
         controller.showBall()
         XCTAssertTrue(ball.isVisible)
         XCTAssertFalse(panel.isVisible)
+        XCTAssertFalse(ball.isOpaque)
+        XCTAssertTrue(panel.isOpaque)
         XCTAssertFalse(ball.styleMask.contains(.resizable))
         XCTAssertEqual(ball.maxSize, WindowLayout.ballSize)
         XCTAssertEqual(panel.level, .floating)
