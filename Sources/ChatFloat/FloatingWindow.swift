@@ -213,6 +213,9 @@ final class ChatFloatWindowController: NSWindowController, NSWindowDelegate {
 
     func collapse() {
         hideTask?.cancel()
+        if let filePicker = window?.attachedSheet as? NSOpenPanel {
+            window?.endSheet(filePicker, returnCode: .cancel)
+        }
         window?.orderOut(nil)
         state.isExpanded = false
     }
@@ -228,14 +231,15 @@ final class ChatFloatWindowController: NSWindowController, NSWindowDelegate {
     @objc private func resignedActive(_ notification: Notification) {
         hideTask?.cancel()
         let policy = state.preferences.window.autoHide
-        guard state.isExpanded, policy != .never else { return }
+        // 系统文件选择器可能临时接管焦点。附属窗口关闭前保留聊天窗口。
+        guard state.isExpanded, window?.attachedSheet == nil, policy != .never else { return }
         if policy == .immediately {
             collapse()
             return
         }
         hideTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(policy.rawValue))
-            guard !Task.isCancelled, !NSApp.isActive else { return }
+            guard !Task.isCancelled, !NSApp.isActive, self?.window?.attachedSheet == nil else { return }
             self?.collapse()
         }
     }

@@ -1,5 +1,10 @@
 # ChatFloat 更新日志
 
+## [V1.2.3](https://github.com/Luogu-Gavinzhou/Chatgpt-floating-window-for-Macos/releases/tag/V1.2.3) · 2026-12-26
+
+- 点击 ChatGPT 的附件按钮时，在聊天窗口上打开 macOS 文件选择器。可以选择照片和文件，网页允许时也可多选。
+- 文件选择器打开期间暂停自动隐藏。手动收起聊天窗口会取消本次文件选择。
+
 ## [V1.2.2](https://github.com/Luogu-Gavinzhou/Chatgpt-floating-window-for-Macos/releases/tag/V1.2.2) · 2026-12-26
 
 - 修复在其他应用的全屏桌面里使用中文输入法时，候选词窗口无法显示的问题。

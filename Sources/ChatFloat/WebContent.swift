@@ -120,6 +120,29 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
     @MainActor
     func webView(
         _ webView: WKWebView,
+        runOpenPanelWith parameters: WKOpenPanelParameters,
+        initiatedByFrame frame: WKFrameInfo,
+        completionHandler: @escaping ([URL]?) -> Void
+    ) {
+        guard let window = webView.window, window.isVisible, window.attachedSheet == nil else {
+            completionHandler(nil)
+            return
+        }
+
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = !parameters.allowsDirectories
+        panel.canChooseDirectories = parameters.allowsDirectories
+        panel.allowsMultipleSelection = parameters.allowsMultipleSelection
+        panel.prompt = "添加"
+        // 将系统选择窗口附在聊天窗口上，使其出现在同一个桌面。
+        panel.beginSheetModal(for: window) { response in
+            completionHandler(response == .OK ? panel.urls : nil)
+        }
+    }
+
+    @MainActor
+    func webView(
+        _ webView: WKWebView,
         decidePolicyFor response: WKNavigationResponse
     ) async -> WKNavigationResponsePolicy {
         // 重定向后的最终地址也需要检查。保留站点自己的登录和验证页面。

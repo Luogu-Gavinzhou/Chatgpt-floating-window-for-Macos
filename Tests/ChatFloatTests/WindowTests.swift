@@ -25,6 +25,47 @@ final class WindowTests: XCTestCase {
     }
 
     @MainActor
+    func testFilePickerStaysVisibleUntilChatIsCollapsed() async throws {
+        let app = NSApplication.shared
+        let previousPolicy = app.activationPolicy()
+        defer { app.setActivationPolicy(previousPolicy) }
+        let suite = "ChatFloatTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let state = FloatingState(defaults: defaults)
+        state.preferences.window.autoHide = .immediately
+        let controller = ChatFloatAppDelegate.makeController(state: state)
+        let chat = try XCTUnwrap(controller.window)
+        let view = WKWebView(frame: .zero)
+        let store = WebViewStore(webView: view)
+        chat.contentView = view
+        controller.expand()
+        defer {
+            controller.collapse()
+            controller.ballPanel.orderOut(nil)
+        }
+
+        let canceled = expectation(description: "WebKit selection canceled")
+        store.webView(view, runOpenPanelWith: WKOpenPanelParameters(), initiatedByFrame: WKFrameInfo()) { urls in
+            XCTAssertNil(urls)
+            canceled.fulfill()
+        }
+        let picker = try XCTUnwrap(chat.attachedSheet as? NSOpenPanel)
+        XCTAssertTrue(picker.canChooseFiles)
+        XCTAssertFalse(picker.canChooseDirectories)
+        let displayed = try await isOnScreen(picker)
+        XCTAssertTrue(displayed)
+
+        NotificationCenter.default.post(name: NSApplication.didResignActiveNotification, object: app)
+        XCTAssertTrue(chat.isVisible)
+        XCTAssertTrue(chat.attachedSheet === picker)
+        controller.collapse()
+        await fulfillment(of: [canceled], timeout: 2)
+        XCTAssertNil(chat.attachedSheet)
+        XCTAssertFalse(chat.isVisible)
+    }
+
+    @MainActor
     func testRightClickOpensSettingsOnTheBallsSpace() async throws {
         let app = NSApplication.shared
         let previousPolicy = app.activationPolicy()
