@@ -1,0 +1,27 @@
+name: Publish ChatFloat V1.2.1
+on:
+  push:
+    branches: ['release/V1.2.1']
+permissions:
+  contents: write
+jobs:
+  publish:
+    if: github.event.created && github.repository == 'Luogu-Gavinzhou/Chatgpt-floating-window-for-Macos'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verify the local build and publish the release
+        run: |
+          set -euo pipefail
+          zip=ChatFloat-1.2.1-macOS-universal.zip
+          gh api "repos/$GH_REPO/git/blobs/d8933a4f9f2f64c449a55a5b61f4c79ef9dcd888" --jq .content | base64 -d > "$zip"
+          echo "a0f1b1c9f32e827f227c19c39a6d689d32e0a0fb4b36cd7e86db2e534e1f8c85  $zip" > SHA256SUMS.txt
+          sha256sum --check SHA256SUMS.txt
+          gh api "repos/$GH_REPO/contents/RELEASE.md?ref=$GITHUB_SHA" --jq .content | base64 -d > notes.md
+          gh release create V1.2.1 "$zip" SHA256SUMS.txt --title "ChatFloat V1.2.1" --target 8567e7c735bda1cdf14637096fe75ce2b845f012 --notes-file notes.md --latest
+          gh release download V1.2.1 --dir verify
+          cd verify
+          sha256sum --check ../SHA256SUMS.txt
