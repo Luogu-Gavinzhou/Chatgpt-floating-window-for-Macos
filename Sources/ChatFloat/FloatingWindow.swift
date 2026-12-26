@@ -123,7 +123,8 @@ final class ChatFloatWindowController: NSWindowController, NSWindowDelegate {
     private var isAdjusting = false
     private var isLiveResizing = false
     private var dragPointer: CGPoint?
-    private var settingsWindow: NSWindow?
+    private let settingsWindow = NSWindow(contentRect: .zero, styleMask: [.titled, .closable],
+                                          backing: .buffered, defer: false)
     private var hideTask: Task<Void, Never>?
 
     init(state: FloatingState) {
@@ -142,6 +143,14 @@ final class ChatFloatWindowController: NSWindowController, NSWindowDelegate {
         chat.delegate = self
         // 首次点击再挂载网页视图，收起窗口时保留同一个视图和草稿。
         chat.contentView = nil
+        // 设置窗口与两个面板一起创建，首次打开时才构建设置界面。
+        settingsWindow.contentView = nil
+        settingsWindow.title = "ChatFloat 设置"
+        settingsWindow.isReleasedWhenClosed = false
+        settingsWindow.hidesOnDeactivate = true
+        settingsWindow.level = .init(rawValue: ballPanel.level.rawValue + 1)
+        settingsWindow.collectionBehavior = [.canJoinAllSpaces, .canJoinAllApplications, .fullScreenAuxiliary]
+        settingsWindow.appearance = options.theme.appearance
         state.preferences.onWindowChange = { [weak self] previous, next in
             self?.updateSettings(from: previous, to: next)
         }
@@ -303,32 +312,23 @@ final class ChatFloatWindowController: NSWindowController, NSWindowDelegate {
                                 previous.ballPlacement != options.ballPlacement) {
             positionChat()
         }
-        if previous.theme != options.theme { settingsWindow?.appearance = options.theme.appearance }
+        if previous.theme != options.theme { settingsWindow.appearance = options.theme.appearance }
         if let panel = window as? ChatFloatPanel, panel.contentView != nil {
             panel.applyAppearance(options)
         }
     }
 
     func showSettings() {
-        if settingsWindow == nil {
-            let settings = NSWindow(contentRect: .zero, styleMask: [.titled, .closable],
-                                    backing: .buffered, defer: false)
-            settings.title = "ChatFloat 设置"
-            settings.isReleasedWhenClosed = false
-            settings.hidesOnDeactivate = true
-            settings.level = .init(rawValue: ballPanel.level.rawValue + 1)
-            settings.collectionBehavior = [.canJoinAllSpaces, .canJoinAllApplications, .fullScreenAuxiliary]
-            settings.appearance = state.preferences.window.theme.appearance
-            let view = SettingsView(preferences: state.preferences) { [weak settings] in
-                settings?.close()
+        if settingsWindow.contentView == nil {
+            let view = SettingsView(preferences: state.preferences) { [weak settingsWindow] in
+                settingsWindow?.close()
             }
-            settings.contentView = NSHostingView(rootView: view)
+            settingsWindow.contentView = NSHostingView(rootView: view)
             let availableHeight = (NSScreen.main?.visibleFrame.height ?? 720) - 48
-            settings.setContentSize(NSSize(width: 476, height: min(660, availableHeight)))
-            settings.center()
-            settingsWindow = settings
+            settingsWindow.setContentSize(NSSize(width: 476, height: min(660, availableHeight)))
+            settingsWindow.center()
         }
-        settingsWindow?.makeKeyAndOrderFront(nil)
+        settingsWindow.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
     }
 }

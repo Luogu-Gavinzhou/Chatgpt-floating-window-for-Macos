@@ -9,6 +9,51 @@ import XCTest
 
 final class WindowTests: XCTestCase {
     @MainActor
+    private func isOnScreen(_ window: NSWindow) async throws -> Bool {
+        // isVisible 在窗口只出现在其他空间时也可能为 true。等待窗口服务器完成排序。
+        for _ in 0..<50 {
+            let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
+                                                     kCGNullWindowID) as? [[String: Any]]
+            if window.isOnActiveSpace, windows?.contains(where: {
+                $0[kCGWindowNumber as String] as? Int == window.windowNumber
+            }) == true {
+                return true
+            }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        return false
+    }
+
+    @MainActor
+    func testRightClickOpensSettingsOnTheBallsSpace() async throws {
+        let app = NSApplication.shared
+        let previousPolicy = app.activationPolicy()
+        defer { app.setActivationPolicy(previousPolicy) }
+        let suite = "ChatFloatTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let controller = ChatFloatAppDelegate.makeController(state: FloatingState(defaults: defaults))
+        let ball = controller.ballPanel
+        controller.showBall()
+        defer { ball.orderOut(nil) }
+        ball.contentView?.layoutSubtreeIfNeeded()
+        for type in [NSEvent.EventType.rightMouseDown, .rightMouseUp] {
+            let event = try XCTUnwrap(NSEvent.mouseEvent(
+                with: type, location: CGPoint(x: 16, y: 16), modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: ball.windowNumber,
+                context: nil, eventNumber: 1, clickCount: 1, pressure: 1
+            ))
+            ball.sendEvent(event)
+        }
+        let settings = try XCTUnwrap(app.windows.first { $0.title == "ChatFloat 设置" && $0.isVisible })
+        defer { settings.close() }
+        let displayed = try await isOnScreen(settings)
+        XCTAssertTrue(displayed)
+        XCTAssertFalse(controller.state.isExpanded)
+        XCTAssertTrue(ball.isOnActiveSpace)
+    }
+
+    @MainActor
     func testOnlyChatCanActivateTheAppForTextInput() async {
         _ = NSApplication.shared
         let frame = CGRect(x: 0, y: 0, width: 400, height: 300)
@@ -92,7 +137,10 @@ final class WindowTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suite) }
         let state = FloatingState(defaults: defaults)
         state.ballOrigin = CGPoint(x: visible.minX + 80, y: visible.minY + 150)
-        let controller = ChatFloatWindowController(state: state)
+        let previousPolicy = NSApp.activationPolicy()
+        defer { NSApp.setActivationPolicy(previousPolicy) }
+        let controller = ChatFloatAppDelegate.makeController(state: state)
+        XCTAssertEqual(NSApp.activationPolicy(), .regular)
         let panel = try XCTUnwrap(controller.window as? ChatFloatPanel)
         let ball = controller.ballPanel
         panel.alphaValue = 0.01
@@ -130,6 +178,8 @@ final class WindowTests: XCTestCase {
         let surface = try XCTUnwrap(ball.contentView?.hitTest(center) as? DragSurfaceView)
         XCTAssertTrue(surface.accessibilityPerformPress())
         panel.contentView?.layoutSubtreeIfNeeded()
+        let openedOnScreen = try await isOnScreen(panel)
+        XCTAssertTrue(openedOnScreen)
         XCTAssertTrue(panel.isVisible)
         XCTAssertTrue(ball.isVisible)
         XCTAssertEqual(ball.frame, CGRect(origin: state.ballOrigin, size: WindowLayout.ballSize))
@@ -168,6 +218,8 @@ final class WindowTests: XCTestCase {
             ))
             ball.sendEvent(event)
         }
+        let recalledOnScreen = try await isOnScreen(panel)
+        XCTAssertTrue(recalledOnScreen)
         XCTAssertTrue(panel.isVisible)
         XCTAssertEqual(panel.frame, layout.expandedFrame(around: ball.frame, preferred: smaller))
         XCTAssertTrue(visible.contains(panel.frame))

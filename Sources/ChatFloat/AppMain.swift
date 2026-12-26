@@ -25,9 +25,7 @@ final class ChatFloatAppDelegate: NSObject, NSApplicationDelegate {
     private var controller: ChatFloatWindowController?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        // SwiftPM 直接运行的可执行文件也需要应用菜单和 Dock 入口。
-        NSApp.setActivationPolicy(.regular)
-        let controller = ChatFloatWindowController(state: FloatingState(defaults: .standard))
+        let controller = Self.makeController(state: FloatingState(defaults: .standard))
         self.controller = controller
         controller.state.preferences.startShortcut { [weak controller] in
             controller?.toggleChat()
@@ -38,6 +36,14 @@ final class ChatFloatAppDelegate: NSObject, NSApplicationDelegate {
         DispatchQueue.main.async {
             _ = WebViewStore.shared
         }
+    }
+
+    static func makeController(state: FloatingState) -> ChatFloatWindowController {
+        // AppKit 创建窗口时决定它能否加入其他应用的全屏空间。
+        // 用辅助应用身份创建面板，随后恢复 Dock 和菜单，聊天窗口仍可激活输入法。
+        NSApp.setActivationPolicy(.accessory)
+        defer { NSApp.setActivationPolicy(.regular) }
+        return ChatFloatWindowController(state: state)
     }
 
     func showSettings() {

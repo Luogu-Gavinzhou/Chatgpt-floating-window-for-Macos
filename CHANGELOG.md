@@ -1,5 +1,11 @@
 # ChatFloat 更新日志
 
+## [V1.2.1](https://github.com/Luogu-Gavinzhou/Chatgpt-floating-window-for-Macos/releases/tag/V1.2.1) · 2026-12-26
+
+- 修复在其他应用的全屏桌面上点击蓝色悬浮球后，聊天窗口仍留在其他桌面的问题。关闭自动隐藏时，切换应用和桌面后聊天窗口会继续显示。
+- 修复右键点击悬浮球后，设置窗口有时无法在当前桌面显示的问题。
+- 新增当前桌面的窗口显示检查，验证打开聊天、找回窗口和打开设置时，macOS 确实在屏幕上显示了相应窗口。
+
 ## [V1.2.0](https://github.com/Luogu-Gavinzhou/Chatgpt-floating-window-for-Macos/releases/tag/V1.2.0) · 2026-12-26
 
 点击标题栏齿轮、右键点击悬浮球，或在 ChatFloat 中按 `⌘,` 打开设置。
