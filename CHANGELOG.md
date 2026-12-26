@@ -1,5 +1,10 @@
 # ChatFloat 更新日志
 
+## [V1.2.2](https://github.com/Luogu-Gavinzhou/Chatgpt-floating-window-for-Macos/releases/tag/V1.2.2) · 2026-12-26
+
+- 修复在其他应用的全屏桌面里使用中文输入法时，候选词窗口无法显示的问题。
+- ChatFloat 以辅助应用模式运行，保留「启动台」、悬浮球和 `⌘,` 设置入口。运行时不再显示独立 Dock 图标。
+
 ## [V1.2.1](https://github.com/Luogu-Gavinzhou/Chatgpt-floating-window-for-Macos/releases/tag/V1.2.1) · 2026-12-26
 
 - 修复在其他应用的全屏桌面上点击蓝色悬浮球后，聊天窗口仍留在其他桌面的问题。关闭自动隐藏时，切换应用和桌面后聊天窗口会继续显示。

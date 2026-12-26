@@ -11,24 +11,27 @@ struct ChatFloatApp: App {
 
     var body: some Scene {
         Settings { EmptyView() }
-            .commands {
-                CommandGroup(replacing: .appSettings) {
-                    Button("设置…") { appDelegate.showSettings() }
-                        .keyboardShortcut(",", modifiers: .command)
-                }
-            }
     }
 }
 
 @MainActor
 final class ChatFloatAppDelegate: NSObject, NSApplicationDelegate {
     private var controller: ChatFloatWindowController?
+    private var settingsShortcutMonitor: Any?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let controller = Self.makeController(state: FloatingState(defaults: .standard))
         self.controller = controller
         controller.state.preferences.startShortcut { [weak controller] in
             controller?.toggleChat()
+        }
+        settingsShortcutMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak controller] event in
+            // 辅助应用没有菜单栏。在应用内仍保留 ⌘, 设置快捷键。
+            let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
+            guard modifiers == .command, event.charactersIgnoringModifiers == ",",
+                  let controller else { return event }
+            if !event.isARepeat { controller.showSettings() }
+            return nil
         }
         controller.showBall()
 
@@ -39,15 +42,14 @@ final class ChatFloatAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     static func makeController(state: FloatingState) -> ChatFloatWindowController {
-        // AppKit 创建窗口时决定它能否加入其他应用的全屏空间。
-        // 用辅助应用身份创建面板，随后恢复 Dock 和菜单，聊天窗口仍可激活输入法。
+        // 聊天面板和输入法候选框需要加入当前全屏空间。
+        // 候选框在组词时才由 macOS 创建，因此需要保持辅助应用身份。
         NSApp.setActivationPolicy(.accessory)
-        defer { NSApp.setActivationPolicy(.regular) }
         return ChatFloatWindowController(state: state)
     }
 
-    func showSettings() {
-        controller?.showSettings()
+    func applicationWillTerminate(_ notification: Notification) {
+        if let settingsShortcutMonitor { NSEvent.removeMonitor(settingsShortcutMonitor) }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {

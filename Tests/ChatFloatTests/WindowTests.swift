@@ -140,7 +140,7 @@ final class WindowTests: XCTestCase {
         let previousPolicy = NSApp.activationPolicy()
         defer { NSApp.setActivationPolicy(previousPolicy) }
         let controller = ChatFloatAppDelegate.makeController(state: state)
-        XCTAssertEqual(NSApp.activationPolicy(), .regular)
+        XCTAssertEqual(NSApp.activationPolicy(), .accessory)
         let panel = try XCTUnwrap(controller.window as? ChatFloatPanel)
         let ball = controller.ballPanel
         panel.alphaValue = 0.01
