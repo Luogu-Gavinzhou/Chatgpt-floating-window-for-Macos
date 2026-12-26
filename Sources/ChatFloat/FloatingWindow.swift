@@ -27,7 +27,25 @@ struct WindowLayout {
         return CGRect(origin: CGPoint(x: x, y: allowBelowScreen ? y : max(visible.minY, y)), size: size)
     }
 
-    func expandedFrame(around ball: CGRect, preferred: CGSize) -> CGRect {
+    func placedFrame(_ position: Placement, size: CGSize, fallback: CGPoint) -> CGRect {
+        let left = visible.minX + 16
+        let right = visible.maxX - size.width - 16
+        let top = visible.maxY - size.height - 16
+        let bottom = visible.minY + 16
+        let origin: CGPoint
+        switch position {
+        case .automatic: origin = fallback
+        case .center:
+            origin = CGPoint(x: floor(visible.midX - size.width / 2), y: floor(visible.midY - size.height / 2))
+        case .topLeft: origin = CGPoint(x: left, y: top)
+        case .topRight: origin = CGPoint(x: right, y: top)
+        case .bottomLeft: origin = CGPoint(x: left, y: bottom)
+        case .bottomRight: origin = CGPoint(x: right, y: bottom)
+        }
+        return frame(origin: origin, size: size)
+    }
+
+    func expandedFrame(around ball: CGRect, preferred: CGSize, position: Placement = .automatic) -> CGRect {
         let size = expandedSize(preferred)
         let gap: CGFloat = 8
         var origin = CGPoint(x: ball.midX - size.width / 2, y: ball.midY - size.height / 2)
@@ -41,7 +59,7 @@ struct WindowLayout {
         } else if ball.minY - gap - size.height >= visible.minY {
             origin.y = ball.minY - gap - size.height
         }
-        return frame(origin: origin, size: size)
+        return placedFrame(position, size: size, fallback: origin)
     }
 }
 
@@ -63,7 +81,7 @@ final class ChatFloatPanel: NSPanel {
         collectionBehavior = [
             .canJoinAllSpaces, .canJoinAllApplications, .fullScreenAuxiliary, .stationary
         ]
-        // 只有圆形悬浮球需要透明背景。聊天窗口使用不透明背景以减少合成开销。
+        // 默认聊天窗口使用不透明背景。启用圆角后再切换到透明背景。
         isOpaque = !isBall
         backgroundColor = isBall ? .clear : .windowBackgroundColor
         animationBehavior = .none
@@ -82,6 +100,20 @@ final class ChatFloatPanel: NSPanel {
         container.addSubview(host)
         contentView = container
     }
+
+    func applyAppearance(_ options: WindowOptions) {
+        if appearance != options.theme.appearance { appearance = options.theme.appearance }
+        if alphaValue != options.alpha { alphaValue = options.alpha }
+        if hasShadow != options.shadow { hasShadow = options.shadow }
+        guard (contentView?.layer?.cornerRadius ?? 0) != options.radius else { return }
+        let rounded = options.radius > 0
+        isOpaque = !rounded
+        backgroundColor = rounded ? .clear : .windowBackgroundColor
+        if rounded { contentView?.wantsLayer = true }
+        contentView?.layer?.cornerRadius = options.radius
+        contentView?.layer?.masksToBounds = rounded
+        invalidateShadow()
+    }
 }
 
 @MainActor
@@ -91,13 +123,16 @@ final class ChatFloatWindowController: NSWindowController, NSWindowDelegate {
     private var isAdjusting = false
     private var isLiveResizing = false
     private var dragPointer: CGPoint?
+    private var settingsWindow: NSWindow?
+    private var hideTask: Task<Void, Never>?
 
     init(state: FloatingState) {
         self.state = state
         let layout = Self.layout(at: state.ballOrigin)
-        let ball = layout.frame(origin: state.ballOrigin, size: WindowLayout.ballSize)
+        let options = state.preferences.window
+        let ball = layout.placedFrame(options.ballPlacement, size: WindowLayout.ballSize, fallback: state.ballOrigin)
         ballPanel = ChatFloatPanel(frame: ball, isBall: true)
-        let frame = layout.expandedFrame(around: ball, preferred: state.expandedSize)
+        let frame = layout.expandedFrame(around: ball, preferred: state.expandedSize, position: options.chatPlacement)
         let chat = ChatFloatPanel(frame: frame, isBall: false)
         super.init(window: chat)
 
@@ -107,10 +142,17 @@ final class ChatFloatWindowController: NSWindowController, NSWindowDelegate {
         chat.delegate = self
         // 首次点击再挂载网页视图，收起窗口时保留同一个视图和草稿。
         chat.contentView = nil
+        state.preferences.onWindowChange = { [weak self] previous, next in
+            self?.updateSettings(from: previous, to: next)
+        }
         NotificationCenter.default.addObserver(
             self, selector: #selector(screensChanged),
             name: NSApplication.didChangeScreenParametersNotification, object: nil
         )
+        NotificationCenter.default.addObserver(self, selector: #selector(resignedActive),
+            name: NSApplication.didResignActiveNotification, object: NSApp)
+        NotificationCenter.default.addObserver(self, selector: #selector(becameActive),
+            name: NSApplication.didBecomeActiveNotification, object: NSApp)
     }
 
     required init?(coder: NSCoder) { nil }
@@ -138,13 +180,21 @@ final class ChatFloatWindowController: NSWindowController, NSWindowDelegate {
         ballPanel.orderFrontRegardless()
     }
 
-    func expand() {
-        guard let panel = window as? ChatFloatPanel else { return }
+    private func positionChat() {
         let ball = ballPanel.frame
         let layout = Self.layout(at: ball.origin, fallback: ballPanel.screen)
-        applyChatFrame(layout.expandedFrame(around: ball, preferred: state.expandedSize), layout: layout)
+        let frame = layout.expandedFrame(around: ball, preferred: state.expandedSize,
+                                         position: state.preferences.window.chatPlacement)
+        applyChatFrame(frame, layout: layout)
+    }
+
+    func expand() {
+        guard let panel = window as? ChatFloatPanel else { return }
+        hideTask?.cancel()
+        positionChat()
         if panel.contentView == nil {
             panel.host(ChatPanelView(controller: self))
+            panel.applyAppearance(state.preferences.window)
         }
         if !state.isExpanded { state.isExpanded = true }
         panel.makeKeyAndOrderFront(nil)
@@ -153,8 +203,32 @@ final class ChatFloatWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func collapse() {
+        hideTask?.cancel()
         window?.orderOut(nil)
         state.isExpanded = false
+    }
+
+    func toggleChat() {
+        if state.isExpanded { collapse() } else { expand() }
+    }
+
+    @objc private func becameActive(_ notification: Notification) {
+        hideTask?.cancel()
+    }
+
+    @objc private func resignedActive(_ notification: Notification) {
+        hideTask?.cancel()
+        let policy = state.preferences.window.autoHide
+        guard state.isExpanded, policy != .never else { return }
+        if policy == .immediately {
+            collapse()
+            return
+        }
+        hideTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(policy.rawValue))
+            guard !Task.isCancelled, !NSApp.isActive else { return }
+            self?.collapse()
+        }
     }
 
     func moveWindow(_ panel: NSWindow, to origin: CGPoint, pointer: CGPoint) {
@@ -211,9 +285,50 @@ final class ChatFloatWindowController: NSWindowController, NSWindowDelegate {
     }
 
     @objc private func screensChanged(_ notification: Notification) {
-        let layout = Self.layout(at: state.ballOrigin)
-        let ball = layout.frame(origin: state.ballOrigin, size: WindowLayout.ballSize)
+        let origin = ballPanel.frame.origin
+        let layout = Self.layout(at: origin, fallback: ballPanel.screen)
+        let ball = layout.frame(origin: origin, size: WindowLayout.ballSize)
         ballPanel.setFrameOrigin(ball.origin)
         fitChatOnCurrentScreen()
+    }
+
+    private func updateSettings(from previous: WindowOptions, to options: WindowOptions) {
+        if previous.autoHide != options.autoHide { hideTask?.cancel() }
+        if previous.ballPlacement != options.ballPlacement {
+            let layout = Self.layout(at: state.ballOrigin)
+            let frame = layout.placedFrame(options.ballPlacement, size: WindowLayout.ballSize, fallback: state.ballOrigin)
+            ballPanel.setFrameOrigin(frame.origin)
+        }
+        if state.isExpanded && (previous.chatPlacement != options.chatPlacement ||
+                                previous.ballPlacement != options.ballPlacement) {
+            positionChat()
+        }
+        if previous.theme != options.theme { settingsWindow?.appearance = options.theme.appearance }
+        if let panel = window as? ChatFloatPanel, panel.contentView != nil {
+            panel.applyAppearance(options)
+        }
+    }
+
+    func showSettings() {
+        if settingsWindow == nil {
+            let settings = NSWindow(contentRect: .zero, styleMask: [.titled, .closable],
+                                    backing: .buffered, defer: false)
+            settings.title = "ChatFloat 设置"
+            settings.isReleasedWhenClosed = false
+            settings.hidesOnDeactivate = true
+            settings.level = .init(rawValue: ballPanel.level.rawValue + 1)
+            settings.collectionBehavior = [.canJoinAllSpaces, .canJoinAllApplications, .fullScreenAuxiliary]
+            settings.appearance = state.preferences.window.theme.appearance
+            let view = SettingsView(preferences: state.preferences) { [weak settings] in
+                settings?.close()
+            }
+            settings.contentView = NSHostingView(rootView: view)
+            let availableHeight = (NSScreen.main?.visibleFrame.height ?? 720) - 48
+            settings.setContentSize(NSSize(width: 476, height: min(660, availableHeight)))
+            settings.center()
+            settingsWindow = settings
+        }
+        settingsWindow?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
     }
 }

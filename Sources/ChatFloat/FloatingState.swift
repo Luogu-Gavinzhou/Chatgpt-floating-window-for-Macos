@@ -7,10 +7,12 @@ import Combine
 @MainActor
 final class FloatingState: ObservableObject {
     @Published var isExpanded = false
+    let preferences: Preferences
     private let defaults: UserDefaults
 
     init(defaults: UserDefaults) {
         self.defaults = defaults
+        preferences = Preferences(defaults: defaults)
     }
 
     // 沿用原有键名。负坐标可能来自主屏左侧或下方的显示器。

@@ -183,7 +183,21 @@ final class WindowTests: XCTestCase {
         XCTAssertEqual(panel.frame.size, smaller)
         let larger = CGSize(width: 540, height: 370)
         panel.setContentSize(larger)
-        controller.collapse()
+        NotificationCenter.default.post(name: NSApplication.didResignActiveNotification, object: NSApp)
+        XCTAssertTrue(panel.isVisible)
+        state.preferences.window.chatPlacement = .center
+        state.preferences.window.opacity = 70
+        state.preferences.window.cornerRadius = 12
+        XCTAssertEqual(panel.frame, layout.expandedFrame(around: ball.frame, preferred: larger, position: .center))
+        XCTAssertEqual(panel.alphaValue, 0.7, accuracy: 0.001)
+        XCTAssertEqual(panel.contentView?.layer?.cornerRadius, 12)
+        XCTAssertEqual(ball.alphaValue, 0.01, accuracy: 0.001)
+        state.preferences.window.autoHide = .immediately
+        NotificationCenter.default.post(name: NSApplication.didResignActiveNotification, object: NSApp)
+        XCTAssertFalse(panel.isVisible)
+        XCTAssertTrue(ball.isVisible)
+        XCTAssertFalse(state.isExpanded)
+        XCTAssertTrue(store.webView.window === panel)
 
         let restored = FloatingState(defaults: defaults)
         XCTAssertEqual(restored.ballOrigin, movedBall)

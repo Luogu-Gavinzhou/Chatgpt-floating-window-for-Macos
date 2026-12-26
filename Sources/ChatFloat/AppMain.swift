@@ -11,6 +11,12 @@ struct ChatFloatApp: App {
 
     var body: some Scene {
         Settings { EmptyView() }
+            .commands {
+                CommandGroup(replacing: .appSettings) {
+                    Button("设置…") { appDelegate.showSettings() }
+                        .keyboardShortcut(",", modifiers: .command)
+                }
+            }
     }
 }
 
@@ -23,12 +29,19 @@ final class ChatFloatAppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.regular)
         let controller = ChatFloatWindowController(state: FloatingState(defaults: .standard))
         self.controller = controller
+        controller.state.preferences.startShortcut { [weak controller] in
+            controller?.toggleChat()
+        }
         controller.showBall()
 
         // 先显示悬浮球，下一轮主循环只初始化 WebKit，点击展开后才访问网页。
         DispatchQueue.main.async {
             _ = WebViewStore.shared
         }
+    }
+
+    func showSettings() {
+        controller?.showSettings()
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {

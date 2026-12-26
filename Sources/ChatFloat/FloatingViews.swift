@@ -76,7 +76,7 @@ private struct DragSurface: NSViewRepresentable {
             view.setAccessibilityElement(true)
             view.setAccessibilityRole(.button)
         } else {
-            view.addCollapseButton()
+            view.addTitleButtons()
         }
         return view
     }
@@ -91,7 +91,7 @@ private struct DragSurface: NSViewRepresentable {
     }
 }
 
-private final class CollapseButton: NSButton {
+private final class TitleButton: NSButton {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
@@ -99,18 +99,23 @@ final class DragSurfaceView: NSView {
     weak var controller: ChatFloatWindowController?
     private var drag: WindowDrag?
 
-    func addCollapseButton() {
-        let button = CollapseButton()
+    func addTitleButtons() {
+        addButton("minus", title: "收起悬浮窗", offset: 10, action: #selector(collapse))
+        addButton("gearshape", title: "设置", offset: 42, action: #selector(settings))
+    }
+
+    private func addButton(_ symbol: String, title: String, offset: CGFloat, action: Selector) {
+        let button = TitleButton()
         button.isBordered = false
-        button.image = NSImage(systemSymbolName: "minus", accessibilityDescription: "收起悬浮窗")
+        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)
         button.imagePosition = .imageOnly
-        button.toolTip = "收起悬浮窗"
+        button.toolTip = title
         button.target = self
-        button.action = #selector(collapse)
+        button.action = action
         button.translatesAutoresizingMaskIntoConstraints = false
         addSubview(button)
         NSLayoutConstraint.activate([
-            button.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+            button.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -offset),
             button.centerYAnchor.constraint(equalTo: centerYAnchor),
             button.widthAnchor.constraint(equalToConstant: 32),
             button.heightAnchor.constraint(equalToConstant: 28)
@@ -119,6 +124,14 @@ final class DragSurfaceView: NSView {
 
     @objc private func collapse() {
         controller?.collapse()
+    }
+
+    @objc private func settings() {
+        controller?.showSettings()
+    }
+
+    override func rightMouseUp(with event: NSEvent) {
+        settings()
     }
 
     override func accessibilityPerformPress() -> Bool {
